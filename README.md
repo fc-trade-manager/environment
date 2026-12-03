@@ -8,7 +8,8 @@ Docker Compose orchestration for running the full application stack locally or i
 
 ## Setup
 
-1. Clone this repository alongside the service repositories (or configure image tags in `.env`):
+1. Clone this repository alongside the service repositories:
    ```bash
-   git clone <repo-url>
+   git clone fc-trade-manager/...
+   git clone fc-trade-manager/environment
    cd enviroment
