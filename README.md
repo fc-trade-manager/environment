@@ -1,2 +1,14 @@
-# environment
-Docker Compose orchestration and local environment setup for running the frontend and backend services together.
+# Environment
+
+Docker Compose orchestration for running the full application stack locally or in staging.
+
+## Prerequisites
+
+- [Docker](https://docs.docker.com/get-docker/) & Docker Compose v2+
+
+## Setup
+
+1. Clone this repository alongside the service repositories (or configure image tags in `.env`):
+   ```bash
+   git clone <repo-url>
+   cd enviroment
