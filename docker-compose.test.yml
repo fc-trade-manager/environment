@@ -1,0 +1,9 @@
+# Test mode (API / E2E / performance). Layer it over the base file:
+#   docker compose -f docker-compose.yml -f docker-compose.test.yml up -d --wait
+# Simulation off, so no automatic snapshots change the 24h variation or fire alerts (RNF17),
+# and a short alert interval, so tests do not wait a minute.
+services:
+  api:
+    environment:
+      PriceSimulation__Enabled: "false"
+      PriceAlert__CheckIntervalSeconds: "5"
