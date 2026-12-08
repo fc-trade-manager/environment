@@ -4,6 +4,7 @@
 
 ![Docker](https://img.shields.io/badge/Docker-Compose-2496ED?logo=docker&logoColor=white)
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-17-4169E1?logo=postgresql&logoColor=white)
+[![qa](https://github.com/fc-trade-manager/environment/actions/workflows/qa.yml/badge.svg)](https://github.com/fc-trade-manager/environment/actions/workflows/qa.yml)
 
 Docker Compose setup for [FC Trade Manager](https://github.com/fc-trade-manager/backend): it starts the database, the API and, optionally, the front end. It is used for local development and for the automated tests (API, E2E and performance).
 
@@ -20,6 +21,7 @@ Docker Compose setup for [FC Trade Manager](https://github.com/fc-trade-manager/
 - [Loading the data](#loading-the-data)
 - [Database access](#database-access)
 - [Variables](#variables)
+- [Continuous integration (QA pipeline)](#continuous-integration-qa-pipeline)
 - [Notes](#notes)
 - [Related repositories](#related-repositories)
 
@@ -31,6 +33,8 @@ Docker Compose setup for [FC Trade Manager](https://github.com/fc-trade-manager/
 | --- | --- |
 | `docker-compose.yml` | Base environment: PostgreSQL 17, a one-off EF Core migration job, the API and the front end (`ui` profile) |
 | `docker-compose.test.yml` | Test mode, layered over the base file: price simulation off and a 5-second alert interval |
+| `scripts/` | Scripts used for the CI pipeline (one of them starts the stack in test mode and the other one generates price history) |
+| `.github/` | QA workflow and Actions setup |
 
 ## Prerequisites
 
@@ -117,6 +121,67 @@ Every value can be overridden from the shell, for example `API_PORT=5050 docker 
 | `API_ENVIRONMENT` | `Production` |
 | `PRICE_SIMULATION_ENABLED` | `true` |
 | `PRICE_ALERT_INTERVAL_SECONDS` | `60` |
+
+## Continuous integration (QA pipeline)
+
+The `qa` workflow ([`.github/workflows/qa.yml`](.github/workflows/qa.yml)) runs the three automated suites against a fresh, throwaway environment on a GitHub-hosted runner. It lives in this repository because this is where the Compose files are: every suite needs the same environment, so the logic exists in one place.
+
+### How it works
+
+```text
+Run workflow (manual)
+   │
+   ├── api   → Newman         (stack in test mode)
+   ├── e2e   → Playwright     (stack in test mode + front end)
+   └── perf  → k6             (stack in test mode)
+   │
+   └── summary (result of each suite)
+```
+
+The three jobs run in parallel. **Each job has its own stack**, so no suite sees data written by another. Prices are global in the application, so sharing one database would make the suites interfere with each other.
+
+Every job does the same preparation, through the composite action [`setup-stack`](.github/actions/setup-stack/action.yml):
+
+1. Checks out `backend`, `frontend`, `price-seed-script` and the repository of the suite, **side by side** (the Compose file builds from `../backend` and `../frontend`).
+2. [`scripts/up-test-env.sh`](scripts/up-test-env.sh) starts the stack in test mode (`docker-compose.test.yml`), with the front end only for E2E, and waits until it is healthy.
+3. [`scripts/load-prices.sh`](scripts/load-prices.sh) waits for the card catalog to be imported, generates a **fresh** price history with `price-seed-script` and loads it. The history is generated on every run, so the dates are always recent.
+
+Then each job runs its suite:
+
+| Job | Suite | What runs |
+| --- | --- | --- |
+| `api` | [api-testing](https://github.com/fc-trade-manager/api-testing) | `npm run test:seeded` (Newman) |
+| `e2e` | [e2e-testing](https://github.com/fc-trade-manager/e2e-testing) | `npm test` (Chromium and the 360×800 mobile project) |
+| `perf` | [performance-testing](https://github.com/fc-trade-manager/performance-testing) | `PREP`, the volume SQL, then PF-01, PF-02, PF-03 and PF-05 in sequence |
+
+The PF-04 stress test is not part of the pipeline: on a shared runner of 2 vCPUs, the API, the database and k6 compete for the same CPU, so the breaking point it finds would say more about the runner than about the application.
+
+### Running it
+
+1. Open **Actions → qa → Run workflow**.
+2. Choose the branch, tag or SHA of `backend` and `frontend` (default `main`).
+3. Tick the suites to run: `run_api`, `run_e2e` and `run_perf`. Running one job at a time is useful for debugging; the `perf` job is the slowest (about 20 minutes).
+
+### Results
+
+- The **summary** job writes the result of each suite to the run summary.
+- Reports are uploaded as artifacts and kept for 14 days: `api-reports`, `e2e-report` (HTML report, traces, videos and screenshots of failures) and `perf-reports` (JSON and HTML per scenario).
+- If a job fails, the last 200 lines of the Compose logs are printed in the job log.
+- The stack is always removed at the end (`down -v`), even when the job fails.
+
+![pipeline](docs/img/pipeline.png)
+
+### Design decisions
+
+- **Thin YAML, logic in scripts.** The workflow only calls the scripts and the composite action. The same scripts would run in another CI system, which makes a later migration to Azure DevOps a matter of rewriting a small YAML file.
+- **The seed waits for the catalog.** If the price history were loaded before the API imported the cards, the SQL would insert zero rows without any error. `load-prices.sh` polls the `Cards` table first.
+- **Suites run on the runner, not inside containers.** The tests reach the stack through `localhost`. Inside the Compose network the API would be `http://api:8080`, but the front end has `localhost:5041` baked into its build for the browser.
+- **A failing limit does not stop the other scenarios.** In the `perf` job each k6 scenario uses `if: ${{ !cancelled() }}`, so all reports are produced even if one threshold fails. The job still ends red.
+- **Public repositories.** All repositories are public, so the checkouts need no token and the hosted runners are free.
+
+### Performance limits on the runner
+
+Results on a shared 2-vCPU runner are indicative, not absolute. If a p95 limit fails only because of the runner's CPU, the limits can be relaxed with the `T_READ` and `T_WRITE` variables in the `perf` job (see the comment in the workflow) without changing the test plan. Compare runs only against runs on the same kind of runner.
 
 ## Notes
 
