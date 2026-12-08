@@ -1,0 +1,21 @@
+name: setup-stack
+inputs:
+  backend_ref:  { required: true }
+  frontend_ref: { required: true }
+  test_repo:    { required: true }   # api-testing | e2e-testing | performance-testing
+  profile:      { default: '' }      # 'ui' for frontend
+runs:
+  using: composite
+  steps:
+    - uses: actions/checkout@v4
+      with: { repository: fc-trade-manager/backend, ref: "${{ inputs.backend_ref }}", path: backend }
+    - uses: actions/checkout@v4
+      with: { repository: fc-trade-manager/frontend, ref: "${{ inputs.frontend_ref }}", path: frontend }
+    - uses: actions/checkout@v4
+      with: { repository: fc-trade-manager/price-gen-script, path: price-gen-script }
+    - uses: actions/checkout@v4
+      with: { repository: "fc-trade-manager/${{ inputs.test_repo }}", path: "${{ inputs.test_repo }}" }
+    - run: bash environment/scripts/up-test-env.sh "${{ inputs.profile }}"
+      shell: bash
+    - run: bash environment/scripts/load-prices.sh
+      shell: bash

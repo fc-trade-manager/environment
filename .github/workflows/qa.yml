@@ -1,0 +1,117 @@
+name: qa
+
+on:
+  workflow_dispatch:
+    inputs:
+      backend_ref:  { description: 'Branch/tag/SHA do backend',  default: main }
+      frontend_ref: { description: 'Branch/tag/SHA do frontend', default: main }
+
+jobs:
+  api:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with: { path: environment }
+      - uses: ./environment/.github/actions/setup-stack
+        with:
+          backend_ref: ${{ inputs.backend_ref }}
+          frontend_ref: ${{ inputs.frontend_ref }}
+          test_repo: api-testing
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm ci && npm run test:seeded
+        working-directory: api-testing
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: api-reports, path: api-testing/reports, if-no-files-found: warn, retention-days: 14 }
+      - if: failure()
+        run: docker compose -f docker-compose.yml -f docker-compose.test.yml logs --tail=200
+        working-directory: environment
+      - if: always()
+        run: docker compose -f docker-compose.yml -f docker-compose.test.yml down -v
+        working-directory: environment
+
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with: { path: environment }
+      - uses: ./environment/.github/actions/setup-stack
+        with:
+          backend_ref: ${{ inputs.backend_ref }}
+          frontend_ref: ${{ inputs.frontend_ref }}
+          test_repo: e2e-testing
+          profile: ui
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm ci && npx playwright install --with-deps chromium
+        working-directory: e2e-testing
+      - run: npm test
+        working-directory: e2e-testing
+        env: { CI: 'true' }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: e2e-report, path: "e2e-testing/playwright-report\ne2e-testing/test-results", retention-days: 14 }
+      - if: failure()
+        run: docker compose -f docker-compose.yml -f docker-compose.test.yml logs --tail=200
+        working-directory: environment
+      - if: always()
+        run: docker compose -f docker-compose.yml -f docker-compose.test.yml --profile ui down -v
+        working-directory: environment
+
+  perf:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      BASE_URL: http://localhost:5041
+      # if the limits are exceeded due to the runner's shared CPU, loosen here
+      # T_READ: '800'
+      # T_WRITE: '1000'
+    steps:
+      - uses: actions/checkout@v4
+        with: { path: environment }
+      - uses: ./environment/.github/actions/setup-stack
+        with:
+          backend_ref: ${{ inputs.backend_ref }}
+          frontend_ref: ${{ inputs.frontend_ref }}
+          test_repo: performance-testing
+      - uses: grafana/setup-k6-action@v1
+      - run: k6 run -e SCENARIO=PREP run.js
+        working-directory: performance-testing
+      - run: >
+          docker compose -f docker-compose.yml -f docker-compose.test.yml exec -T db
+          psql -U postgres -d fctrademanager -v ON_ERROR_STOP=1 -v tag=perf -v hot_ref=cards-030
+          < ../performance-testing/scripts/seed-perf-volume.sql
+        working-directory: environment
+      - run: k6 run -e SCENARIO=PF-01 run.js
+        working-directory: performance-testing
+      - run: k6 run -e SCENARIO=PF-02 run.js
+        if: ${{ !cancelled() }}
+        working-directory: performance-testing
+      - run: k6 run -e SCENARIO=PF-03 run.js
+        if: ${{ !cancelled() }}
+        working-directory: performance-testing
+      - run: k6 run -e SCENARIO=PF-05 run.js
+        if: ${{ !cancelled() }}
+        working-directory: performance-testing
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: perf-reports, path: performance-testing/reports, retention-days: 14 }
+      - if: always()
+        run: docker compose -f docker-compose.yml -f docker-compose.test.yml down -v
+        working-directory: environment
+
+  summary:
+    needs: [api, e2e, perf]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          echo "## QA" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Suíte | Resultado |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| --- | --- |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| API (Newman) | ${{ needs.api.result }} |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| E2E (Playwright) | ${{ needs.e2e.result }} |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Performance (k6) | ${{ needs.perf.result }} |" >> "$GITHUB_STEP_SUMMARY"
