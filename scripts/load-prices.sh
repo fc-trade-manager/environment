@@ -12,5 +12,5 @@ for _ in $(seq 1 30); do
 done
 [ "${n:-0}" -gt 0 ] || { echo "Catálogo não foi importado"; exit 1; }
 
-python3 "$ROOT/price-gen-script/seed_prices.py" "$ROOT/backend/FcTradeManager.API/Data/cards.csv" "$ROOT/price_seed.sql"
+python3 "$ROOT/price-seed-script/seed_prices.py" "$ROOT/backend/FcTradeManager.API/Data/cards.csv" "$ROOT/price_seed.sql"
 "${DC[@]}" exec -T db psql -U postgres -d fctrademanager -v ON_ERROR_STOP=1 < "$ROOT/price_seed.sql"

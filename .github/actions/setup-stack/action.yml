@@ -12,7 +12,7 @@ runs:
     - uses: actions/checkout@v4
       with: { repository: fc-trade-manager/frontend, ref: "${{ inputs.frontend_ref }}", path: frontend }
     - uses: actions/checkout@v4
-      with: { repository: fc-trade-manager/price-gen-script, path: price-gen-script }
+      with: { repository: fc-trade-manager/price-seed-script, path: price-seed-script }
     - uses: actions/checkout@v4
       with: { repository: "fc-trade-manager/${{ inputs.test_repo }}", path: "${{ inputs.test_repo }}" }
     - run: bash environment/scripts/up-test-env.sh "${{ inputs.profile }}"
